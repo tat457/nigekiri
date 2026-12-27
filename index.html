@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>赤から逃げるゲーム | Floor is Lava AR</title>
+    <!-- Tailwind CSS (CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* カスタムスタイル：ネオン発光・ゲーム演出用 */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@600;800;900&display=swap');
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #050507;
+            color: #ffffff;
+            overflow: hidden;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* ネオン効果 */
+        .neon-red {
+            background-color: rgba(239, 68, 68, 0.85);
+            box-shadow: 0 0 18px rgba(239, 68, 68, 0.9), inset 0 0 12px rgba(255, 255, 255, 0.4);
+            border-color: #fca5a5 !important;
+        }
+        .neon-red-warn {
+            background-color: rgba(239, 68, 68, 0.25);
+            border-color: rgba(239, 68, 68, 0.9) !important;
+            animation: pulse-warn 0.5s infinite alternate;
+        }
+        .neon-green {
+            background-color: rgba(34, 197, 94, 0.8);
+            box-shadow: 0 0 20px rgba(34, 197, 94, 0.95), inset 0 0 14px rgba(255, 255, 255, 0.5);
+            border-color: #86efac !important;
+        }
+        .cell-hit {
+            outline: 4px solid #ffffff !important;
+            outline-offset: -4px;
+            z-index: 20;
+        }
+
+        /* プロジェクターモード用の高コントラストスタイル */
+        .mode-projector .neon-red {
+            background-color: #ff1133;
+            box-shadow: 0 0 30px #ff1133;
+        }
+        .mode-projector .neon-green {
+            background-color: #00ff66;
+            box-shadow: 0 0 30px #00ff66;
+        }
+
+        @keyframes pulse-warn {
+            from { opacity: 0.4; }
+            to { opacity: 1; }
+        }
+
+        /* ダメージフラッシュ */
+        @keyframes damage-flash {
+            0% { background-color: rgba(239, 68, 68, 0.7); }
+            100% { background-color: transparent; }
+        }
+        .flash-active {
+            animation: damage-flash 0.45s ease-out forwards;
+        }
+
+        /* ハート鼓動 */
+        .heart-lost {
+            opacity: 0.2;
+            filter: grayscale(100%);
+            transform: scale(0.85);
+        }
+
+        /* 映像反転（フロントカメラ用） */
+        .mirror-video {
+            transform: scaleX(-1);
+        }
+
+        /* スクロールバー非表示（設定パネル用） */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col bg-[#050507] text-white">
+
+    <!-- ダメージ時の画面フラッシュオーバーレイ -->
+    <div id="damageOverlay" class="pointer-events-none fixed inset-0 z-50"></div>
+
+    <!-- トップバー（HUD：ライフ・タイマー・モード切替） -->
+    <header id="hudHeader" class="relative z-30 flex items-center justify-between px-4 py-2 sm:py-3 bg-black/80 backdrop-blur-md border-b border-white/10">
+        <!-- 左：ライフ（ハート5個） -->
+        <div class="flex flex-col">
+            <span class="text-[10px] text-gray-400 font-bold tracking-wider uppercase hidden sm:block">LIFE</span>
+            <div id="lifeContainer" class="flex items-center gap-1 sm:gap-1.5" aria-label="残りライフ">
+                <!-- JSでハートSVGを生成 -->
+            </div>
+        </div>
+
+        <!-- 中央：カウントダウンタイマー -->
+        <div class="flex flex-col items-center">
+            <div id="timerDisplay" class="text-3xl sm:text-5xl font-black tracking-tight tabular-nums text-cyan-400 drop-shadow-[0_0_12px_rgba(34,211,238,0.6)]">
+                30<span class="text-sm sm:text-lg font-bold text-gray-400 ml-1">SEC</span>
+            </div>
+        </div>
+
+        <!-- 右：アクションボタン -->
+        <div class="flex items-center gap-2">
+            <button id="toggleSettingsBtn" class="p-2.5 sm:px-4 sm:py-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition text-sm font-bold flex items-center gap-1.5 border border-white/15">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                <span class="hidden sm:inline">設定</span>
+            </button>
+            <button id="fullscreenBtn" class="p-2.5 sm:px-3 sm:py-2 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition text-sm font-bold border border-white/15" title="全画面表示">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"></path></svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- モード切替タブ（プロジェクターモード時は小さくするか設定で操作） -->
+    <nav id="modeBar" class="relative z-30 flex items-center justify-center gap-2 px-3 py-2 bg-zinc-950/90 border-b border-white/10 overflow-x-auto no-scrollbar">
+        <button data-mode="ar" class="mode-tab px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition whitespace-nowrap bg-cyan-500 text-black shadow-lg shadow-cyan-500/30">
+            📷 一体型（カメラ＋投影）
+        </button>
+        <button data-mode="projector" class="mode-tab px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition whitespace-nowrap bg-white/10 text-gray-300 hover:bg-white/20">
+            📽️ プロジェクター投影
+        </button>
+        <button data-mode="sim" class="mode-tab px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition whitespace-nowrap bg-white/10 text-gray-300 hover:bg-white/20">
+            🖱️ シミュレーター（タップ）
+        </button>
+    </nav>
+
+    <!-- メインゲームステージ -->
+    <main id="stage" class="relative flex-1 w-full overflow-hidden bg-black flex items-center justify-center">
+        <!-- 背景カメラ映像（一体型モードで表示） -->
+        <video id="cameraVideo" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover opacity-55 transition-opacity duration-300"></video>
+        
+        <!-- 内部モーション検知用（非表示Canvas） -->
+        <canvas id="motionCanvas" class="hidden"></canvas>
+
+        <!-- ゲームグリッドオーバーレイ -->
+        <div id="gridContainer" class="relative z-10 w-full h-full grid gap-1 p-1 sm:gap-1.5 sm:p-2 transition-all">
+            <!-- JSでグリッドセルを動的生成 -->
+        </div>
+
+        <!-- 無敵クールダウン表示バッジ -->
+        <div id="invincibleBadge" class="hidden absolute top-4 left-1/2 -translate-x-1/2 z-30 px-4 py-1 rounded-full bg-yellow-400 text-black text-xs sm:text-sm font-black tracking-wider shadow-lg animate-pulse">
+            無敵クールダウン中...
+        </div>
+
+        <!-- エラー／カメラ案内バナー -->
+        <div id="statusToast" class="hidden absolute bottom-20 left-1/2 -translate-x-1/2 z-40 max-w-[90%] w-md px-4 py-3 rounded-2xl bg-zinc-900/95 border border-yellow-500/50 text-yellow-200 text-xs sm:text-sm font-semibold shadow-2xl text-center">
+            <span id="statusToastText"></span>
+        </div>
+
+        <!-- スタート / リザルト オーバーレイ -->
+        <div id="gameOverlay" class="absolute inset-0 z-40 flex flex-col items-center justify-center bg-black/75 backdrop-blur-sm p-6 text-center transition-opacity">
+            <div class="max-w-md w-full bg-zinc-900/90 border border-white/15 rounded-3xl p-6 sm:p-8 shadow-2xl">
+                <div id="overlayBadge" class="inline-block px-3 py-1 rounded-full text-xs font-black tracking-widest uppercase bg-red-500/20 text-red-400 border border-red-500/40 mb-3">
+                    FLOOR IS LAVA AR
+                </div>
+                <h1 id="overlayTitle" class="text-3xl sm:text-4xl font-black tracking-tight mb-2 text-white">
+                    赤から逃げるゲーム
+                </h1>
+                <p id="overlayDesc" class="text-sm text-gray-300 mb-6 leading-relaxed">
+                    迫りくる<span class="text-red-400 font-bold">赤いゾーン</span>を避けて、安全な<span class="text-green-400 font-bold">緑のゾーン</span>に逃げ込もう！
+                </p>
+
+                <!-- プライバシー明記（必須要件） -->
+                <div class="flex items-start gap-2.5 text-left bg-emerald-950/50 border border-emerald-500/30 rounded-xl p-3 mb-6">
+                    <svg class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                    <p class="text-[11px] text-emerald-200 leading-snug">
+                        <strong>プライバシー保護：</strong>カメラ映像はすべて端末内（ブラウザのCanvas）のみで処理されます。外部サーバーへの送信・保存は一切行いません。
+                    </p>
+                </div>
+
+                <button id="startBtn" class="w-full py-4 rounded-2xl bg-gradient-to-r from-red-500 to-orange-500 hover:from-red-400 hover:to-orange-400 active:scale-95 transition text-lg font-black tracking-wider shadow-lg shadow-red-500/30 text-white">
+                    ゲームスタート
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- フッターコントロール（プレイ中の簡易操作） -->
+    <footer id="controlFooter" class="relative z-30 flex items-center justify-between px-4 py-2.5 bg-black/85 border-t border-white/10 text-xs sm:text-sm">
+        <div class="flex items-center gap-2">
+            <button id="quickStopBtn" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 font-bold transition hidden">
+                ⏹ 終了
+            </button>
+            <button id="switchCameraBtn" class="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 font-bold transition flex items-center gap-1.5">
+                🔄 <span>カメラ切替</span>
+            </button>
+        </div>
+        <div class="text-gray-400 font-medium hidden sm:block">
+            ※ 映像は端末内のみで処理（外部送信なし）
+        </div>
+        <div id="motionLevelBadge" class="flex items-center gap-2 bg-zinc-900 px-3 py-1.5 rounded-xl border border-white/10">
+            <span class="w-2 h-2 rounded-full bg-green-400" id="camStatusDot"></span>
+            <span id="camStatusText" class="font-bold text-gray-200">待機中</span>
+        </div>
+    </footer>
+
+    <!-- 設定モーダル（ドロワー） -->
+    <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4">
+        <div class="w-full max-w-md bg-zinc-900 border border-white/15 rounded-t-3xl sm:rounded-3xl p-6 max-h-[85vh] overflow-y-auto no-scrollbar shadow-2xl">
+            <div class="flex items-center justify-between mb-5">
+                <h2 class="text-xl font-black">ゲーム＆カメラ設定</h2>
+                <button id="closeSettingsBtn" class="p-2 rounded-full bg-white/10 hover:bg-white/20">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <div class="space-y-5">
+                <!-- 制限時間 -->
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-2">制限時間</label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-time="30" class="setting-time py-2.5 rounded-xl font-bold text-sm border border-cyan-400 bg-cyan-500/20 text-cyan-300">30秒</button>
+                        <button data-time="60" class="setting-time py-2.5 rounded-xl font-bold text-sm border border-white/10 bg-zinc-800 text-gray-300">60秒</button>
+                        <button data-time="90" class="setting-time py-2.5 rounded-xl font-bold text-sm border border-white/10 bg-zinc-800 text-gray-300">90秒</button>
+                    </div>
+                </div>
+
+                <!-- 赤タイルのパターン -->
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-2">赤いタイルの動きパターン</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button data-pattern="sweepH" class="setting-pattern py-2.5 rounded-xl font-bold text-sm border border-white/10 bg-zinc-800 text-gray-300">横スイープ</button>
+                        <button data-pattern="sweepV" class="setting-pattern py-2.5 rounded-xl font-bold text-sm border border-white/10 bg-zinc-800 text-gray-300">縦スイープ</button>
+                        <button data-pattern="random" class="setting-pattern py-2.5 rounded-xl font-bold text-sm border border-white/10 bg-zinc-800 text-gray-300">ランダム拡大</button>
+                        <button data-pattern="mix" class="setting-pattern py-2.5 rounded-xl font-bold text-sm border border-red-400 bg-red-500/20 text-red-300">ミックス（推奨）</button>
+                    </div>
+                </div>
+
+                <!-- グリッドサイズ -->
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-2">グリッドサイズ</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button data-grid="6x4" class="setting-grid py-2.5 rounded-xl font-bold text-sm border border-cyan-400 bg-cyan-500/20 text-cyan-300">6 × 4（標準）</button>
+                        <button data-grid="8x5" class="setting-grid py-2.5 rounded-xl font-bold text-sm border border-white/10 bg-zinc-800 text-gray-300">8 × 5（上級）</button>
+                    </div>
+                </div>
+
+                <!-- 検知感度 -->
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label class="text-xs font-bold text-gray-400 uppercase">カメラ検知感度</label>
+                        <span id="sensitivityVal" class="text-xs font-black text-cyan-400">65%</span>
+                    </div>
+                    <input id="sensitivitySlider" type="range" min="15" max="95" value="65" class="w-full accent-cyan-400 h-2 bg-zinc-700 rounded-lg cursor-pointer">
+                    <div class="flex justify-between text-[10px] text-gray-500 mt-1">
+                        <span>鈍感（誤検知防止）</span>
+                        <span>敏感（わずかな動き）</span>
+                    </div>
+                </div>
+
+                <!-- 効果音ON/OFF -->
+                <div class="flex items-center justify-between pt-2 border-t border-white/10">
+                    <div>
+                        <div class="text-sm font-bold">効果音（Web Audio API）</div>
+                        <div class="text-[11px] text-gray-400">警告音・ダメージ音・クリア音</div>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="soundToggle" checked class="sr-only peer">
+                        <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-500"></div>
+                    </label>
+                </div>
+
+                <!-- プライバシー説明 -->
+                <div class="p-3 rounded-xl bg-zinc-800/80 border border-white/10 text-[11px] text-gray-300 leading-relaxed">
+                    🔒 <strong>セキュリティ＆プライバシー：</strong>本アプリは外部API・通信を一切使用していません。iPadカメラ映像は端末のブラウザメモリ（Canvas）上でのみ差分計算され、録画・送信されることはありません。
+                </div>
+            </div>
+
+            <button id="applySettingsBtn" class="mt-6 w-full py-3.5 rounded-2xl bg-cyan-500 hover:bg-cyan-400 text-black font-black transition">
+                設定を閉じて戻る
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /* =====================================================================
+         * ゲーム状態・設定管理
+         * 外部通信ゼロ / 完全ローカル動作 (Pure JS + Web Audio API)
+         * ===================================================================== */
+        const state = {
+            mode: 'ar',              // 'ar' | 'projector' | 'sim'
+            isPlaying: false,
+            cols: 6,
+            rows: 4,
+            duration: 30,
+            timeLeft: 30,
+            maxLives: 5,
+            lives: 5,
+            pattern: 'mix',          // 'sweepH' | 'sweepV' | 'random' | 'mix'
+            sensitivity: 65,         // 15 ~ 95
+            soundEnabled: true,
+            invincibleUntil: 0,      // 無敵タイムスタンプ
+            facingMode: 'environment', // 'user' | 'environment'
+            stream: null,
+            prevFrameData: null,     // モーション検知用の前フレームデータ
+            cells: [],               // グリッド状態配列 { type: 'none'|'red'|'red-warn'|'green', hit: false, el: HTMLElement }
+            waveTick: 0,
+            currentPattern: 'sweepH',
+            timers: {
+                gameLoop: null,
+                countdown: null,
+                pattern: null
+            }
+        };
+
+        // DOM要素キャッシュ
+        const dom = {
+            body: document.body,
+            video: document.getElementById('cameraVideo'),
+            motionCanvas: document.getElementById('motionCanvas'),
+            grid: document.getElementById('gridContainer'),
+            lifeContainer: document.getElementById('lifeContainer'),
+            timerDisplay: document.getElementById('timerDisplay'),
+            damageOverlay: document.getElementById('damageOverlay'),
+            invincibleBadge: document.getElementById('invincibleBadge'),
+            overlay: document.getElementById('gameOverlay'),
+            overlayBadge: document.getElementById('overlayBadge'),
+            overlayTitle: document.getElementById('overlayTitle'),
+            overlayDesc: document.getElementById('overlayDesc'),
+            startBtn: document.getElementById('startBtn'),
+            quickStopBtn: document.getElementById('quickStopBtn'),
+            switchCameraBtn: document.getElementById('switchCameraBtn'),
+            camStatusDot: document.getElementById('camStatusDot'),
+            camStatusText: document.getElementById('camStatusText'),
+            statusToast: document.getElementById('statusToast'),
+            statusToastText: document.getElementById('statusToastText'),
+            settingsModal: document.getElementById('settingsModal'),
+            sensitivitySlider: document.getElementById('sensitivitySlider'),
+            sensitivityVal: document.getElementById('sensitivityVal'),
+            soundToggle: document.getElementById('soundToggle')
+        };
+
+        const motionCtx = dom.motionCanvas.getContext('2d', { willReadFrequently: true });
+
+        /* =====================================================================
+         * Web Audio API 効果音エンジン（外部音声ファイル不使用）
+         * ===================================================================== */
+        let audioCtx = null;
+
+        function ensureAudio() {
+            if (!state.soundEnabled) return null;
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) audioCtx = new AudioContextClass();
+            }
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
+            return audioCtx;
+        }
+
+        function playTone(freq, type, duration, vol = 0.15) {
+            const ctx = ensureAudio();
+            if (!ctx) return;
+            try {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, ctx.currentTime);
+                gain.gain.setValueAtTime(vol, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + duration);
+            } catch (e) { /* Audio非対応環境を無視 */ }
+        }
+
+        function sfxDamage() {
+            playTone(150, 'sawtooth', 0.25, 0.25);
+            setTimeout(() => playTone(95, 'square', 0.35, 0.25), 80);
+        }
+        function sfxStart() {
+            playTone(523.25, 'triangle', 0.15, 0.2);
+            setTimeout(() => playTone(659.25, 'triangle', 0.15, 0.2), 120);
+            setTimeout(() => playTone(783.99, 'triangle', 0.3, 0.25), 240);
+        }
+        function sfxClear() {
+            [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+                setTimeout(() => playTone(f, 'triangle', 0.35, 0.2), i * 110);
+            });
+        }
+        function sfxGameOver() {
+            [300, 260, 210, 150].forEach((f, i) => {
+                setTimeout(() => playTone(f, 'sawtooth', 0.3, 0.2), i * 160);
+            });
+        }
+        function sfxTick() {
+            playTone(880, 'sine', 0.05, 0.08);
+        }
+
+        /* =====================================================================
+         * UI 描画・更新関数
+         * ===================================================================== */
+        function showToast(msg, durationMs = 4500) {
+            dom.statusToastText.textContent = msg;
+            dom.statusToast.classList.remove('hidden');
+            clearTimeout(showToast._t);
+            showToast._t = setTimeout(() => dom.statusToast.classList.add('hidden'), durationMs);
+        }
+
+        function renderLives() {
+            dom.lifeContainer.innerHTML = '';
+            for (let i = 0; i < state.maxLives; i++) {
+                const isLost = i >= state.lives;
+                const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                svg.setAttribute('viewBox', '0 0 24 24');
+                svg.setAttribute('class', `w-6 h-6 sm:w-8 sm:h-8 transition-all duration-300 ${isLost ? 'heart-lost text-gray-500' : 'text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.8)]'}`);
+                svg.innerHTML = `<path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>`;
+                dom.lifeContainer.appendChild(svg);
+            }
+        }
+
+        function renderTimer() {
+            const colorClass = state.timeLeft <= 10 ? 'text-red-400 animate-pulse' : 'text-cyan-400';
+            dom.timerDisplay.className = `text-3xl sm:text-5xl font-black tracking-tight tabular-nums drop-shadow-[0_0_12px_rgba(34,211,238,0.6)] ${colorClass}`;
+            dom.timerDisplay.innerHTML = `${state.timeLeft}<span class="text-sm sm:text-lg font-bold text-gray-400 ml-1">SEC</span>`;
+        }
+
+        function buildGrid() {
+            dom.grid.innerHTML = '';
+            dom.grid.style.gridTemplateColumns = `repeat(${state.cols}, minmax(0, 1fr))`;
+            dom.grid.style.gridTemplateRows = `repeat(${state.rows}, minmax(0, 1fr))`;
+            state.cells = [];
+
+            const total = state.cols * state.rows;
+            for (let i = 0; i < total; i++) {
+                const cellEl = document.createElement('div');
+                cellEl.className = 'relative rounded-lg border border-white/25 bg-white/5 transition-all duration-150 flex items-center justify-center overflow-hidden';
+                
+                // HITバッジ（検知時に表示）
+                const badge = document.createElement('span');
+                badge.className = 'hidden px-2 py-0.5 rounded bg-white text-black text-[10px] sm:text-xs font-black tracking-wider shadow';
+                badge.textContent = 'HIT!';
+                cellEl.appendChild(badge);
+
+                // シミュレーター用 / テスト用 タップ＆クリック判定
+                const triggerTap = (e) => {
+                    if (!state.isPlaying) return;
+                    if (state.mode === 'sim' || e.pointerType === 'mouse' || e.pointerType === 'touch') {
+                        handleCellTrigger(i);
+                    }
+                };
+                cellEl.addEventListener('pointerdown', triggerTap);
+
+                dom.grid.appendChild(cellEl);
+                state.cells.push({ type: 'none', hit: false, el: cellEl, badge });
+            }
+        }
+
+        function updateCellVisuals() {
+            state.cells.forEach(cell => {
+                cell.el.classList.remove('neon-red', 'neon-red-warn', 'neon-green', 'cell-hit');
+                if (cell.type === 'red') cell.el.classList.add('neon-red');
+                else if (cell.type === 'red-warn') cell.el.classList.add('neon-red-warn');
+                else if (cell.type === 'green') cell.el.classList.add('neon-green');
+
+                if (cell.hit) {
+                    cell.el.classList.add('cell-hit');
+                    cell.badge.classList.remove('hidden');
+                } else {
+                    cell.badge.classList.add('hidden');
+                }
+            });
+        }
+
+        /* =====================================================================
+         * モード切り替え（一体型 / プロジェクター / シミュレーター）
+         * ===================================================================== */
+        function setMode(newMode) {
+            state.mode = newMode;
+            document.querySelectorAll('.mode-tab').forEach(btn => {
+                const active = btn.dataset.mode === newMode;
+                btn.className = `mode-tab px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold transition whitespace-nowrap ${
+                    active
+                        ? 'bg-cyan-500 text-black shadow-lg shadow-cyan-500/30'
+                        : 'bg-white/10 text-gray-300 hover:bg-white/20'
+                }`;
+            });
+
+            if (newMode === 'projector') {
+                dom.body.classList.add('mode-projector');
+                dom.video.classList.add('opacity-0');
+                dom.switchCameraBtn.classList.add('hidden');
+                dom.camStatusDot.className = 'w-2 h-2 rounded-full bg-purple-400';
+                dom.camStatusText.textContent = '投影モード';
+                stopCamera();
+            } else if (newMode === 'sim') {
+                dom.body.classList.remove('mode-projector');
+                dom.video.classList.add('opacity-0');
+                dom.switchCameraBtn.classList.add('hidden');
+                dom.camStatusDot.className = 'w-2 h-2 rounded-full bg-yellow-400';
+                dom.camStatusText.textContent = 'シミュレーター';
+                stopCamera();
+                showToast('セルをタップ/クリックすると「踏んだ判定」をテストできます');
+            } else {
+                dom.body.classList.remove('mode-projector');
+                dom.video.classList.remove('opacity-0');
+                dom.switchCameraBtn.classList.remove('hidden');
+                startCamera();
+            }
+        }
+
+        /* =====================================================================
+         * カメラ制御＆フレーム間差分モーション検知（完全端末内処理）
+         * ===================================================================== */
+        async function startCamera() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                dom.camStatusDot.className = 'w-2 h-2 rounded-full bg-red-500';
+                dom.camStatusText.textContent = 'カメラ非対応';
+                showToast('お使いのブラウザはカメラ機能に非対応です。シミュレーターモードをお試しください。');
+                setMode('sim');
+                return;
+            }
+            stopCamera();
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: state.facingMode, width: { ideal: 640 }, height: { ideal: 360 } },
+                    audio: false
+                });
+                state.stream = stream;
+                dom.video.srcObject = stream;
+                // フロントカメラ時は左右反転
+                dom.video.classList.toggle('mirror-video', state.facingMode === 'user');
+                dom.camStatusDot.className = 'w-2 h-2 rounded-full bg-green-400';
+                dom.camStatusText.textContent = 'カメラ稼働中';
+                state.prevFrameData = null;
+            } catch (err) {
+                dom.camStatusDot.className = 'w-2 h-2 rounded-full bg-red-500';
+                dom.camStatusText.textContent = 'カメラ未許可';
+                showToast('カメラへのアクセスが許可されませんでした。そのまま「シミュレーターモード」で遊べます。');
+                setMode('sim');
+            }
+        }
+
+        function stopCamera() {
+            if (state.stream) {
+                state.stream.getTracks().forEach(t => t.stop());
+                state.stream = null;
+            }
+            dom.video.srcObject = null;
+            state.prevFrameData = null;
+        }
+
+        function processMotion() {
+            if (state.mode !== 'ar' || !state.stream || dom.video.readyState < 2) return;
+
+            // 高速処理のため低解像度で差分計算
+            const w = 160;
+            const h = 100;
+            if (dom.motionCanvas.width !== w) {
+                dom.motionCanvas.width = w;
+                dom.motionCanvas.height = h;
+            }
+
+            motionCtx.save();
+            if (state.facingMode === 'user') {
+                motionCtx.translate(w, 0);
+                motionCtx.scale(-1, 1);
+            }
+            motionCtx.drawImage(dom.video, 0, 0, w, h);
+            motionCtx.restore();
+
+            const frame = motionCtx.getImageData(0, 0, w, h).data;
+            if (!state.prevFrameData) {
+                state.prevFrameData = new Uint8ClampedArray(frame);
+                return;
+            }
+
+            const cellW = w / state.cols;
+            const cellH = h / state.rows;
+            // 感度スライダー(15〜95)を閾値に変換（敏感なほど閾値が小さい）
+            const threshold = (110 - state.sensitivity) * 0.45;
+            const activeRatio = (105 - state.sensitivity) * 0.0022;
+
+            for (let r = 0; r < state.rows; r++) {
+                for (let c = 0; c < state.cols; c++) {
+                    let changedPixels = 0;
+                    let totalPixels = 0;
+
+                    const xStart = Math.floor(c * cellW);
+                    const yStart = Math.floor(r * cellH);
+                    const xEnd = Math.floor((c + 1) * cellW);
+                    const yEnd = Math.floor((r + 1) * cellH);
+
+                    for (let y = yStart; y < yEnd; y += 2) {
+                        for (let x = xStart; x < xEnd; x += 2) {
+                            const idx = (y * w + x) * 4;
+                            const diff = Math.abs(frame[idx] - state.prevFrameData[idx]) +
+                                         Math.abs(frame[idx + 1] - state.prevFrameData[idx + 1]) +
+                                         Math.abs(frame[idx + 2] - state.prevFrameData[idx + 2]);
+                            if (diff > threshold) changedPixels++;
+                            totalPixels++;
+                        }
+                    }
+
+                    const cellIndex = r * state.cols + c;
+                    const cell = state.cells[cellIndex];
+                    if (cell) {
+                        const isHit = totalPixels > 0 && (changedPixels / totalPixels) > activeRatio;
+                        cell.hit = isHit;
+                        if (isHit && state.isPlaying && cell.type === 'red') {
+                            applyDamage();
+                        }
+                    }
+                }
+            }
+
+            state.prevFrameData.set(frame);
+            updateCellVisuals();
+        }
+
+        function handleCellTrigger(index) {
+            const cell = state.cells[index];
+            if (!cell) return;
+            cell.hit = true;
+            updateCellVisuals();
+            if (cell.type === 'red') {
+                applyDamage();
+            }
+            setTimeout(() => {
+                cell.hit = false;
+                updateCellVisuals();
+            }, 250);
+        }
+
+        /* =====================================================================
+         * ゲーム進行＆ダメージ判定
+         * ===================================================================== */
+        function applyDamage() {
+            const now = Date.now();
+            if (now < state.invincibleUntil || !state.isPlaying) return;
+
+            state.lives = Math.max(0, state.lives - 1);
+            state.invincibleUntil = now + 2000; // 2秒間の無敵クールダウン
+            renderLives();
+            sfxDamage();
+
+            // 画面フラッシュ
+            dom.damageOverlay.classList.remove('flash-active');
+            void dom.damageOverlay.offsetWidth;
+            dom.damageOverlay.classList.add('flash-active');
+
+            // 無敵バッジ表示
+            dom.invincibleBadge.classList.remove('hidden');
+            setTimeout(() => {
+                if (state.isPlaying) dom.invincibleBadge.classList.add('hidden');
+            }, 2000);
+
+            if (state.lives <= 0) {
+                endGame(false);
+            }
+        }
+
+        function stepPattern() {
+            // すべてクリア
+            state.cells.forEach(c => c.type = 'none');
+
+            const cols = state.cols;
+            const rows = state.rows;
+
+            // ミックスモード時は8ステップごとにパターン変更
+            if (state.pattern === 'mix' && state.waveTick % 8 === 0) {
+                const list = ['sweepH', 'sweepV', 'random'];
+                state.currentPattern = list[Math.floor(Math.random() * list.length)];
+            } else if (state.pattern !== 'mix') {
+                state.currentPattern = state.pattern;
+            }
+
+            if (state.currentPattern === 'sweepH') {
+                // 横スイープ（赤い列が迫ってくる）
+                const redCol = state.waveTick % cols;
+                const warnCol = (state.waveTick + 1) % cols;
+                for (let r = 0; r < rows; r++) {
+                    state.cells[r * cols + redCol].type = 'red';
+                    if (r % 2 === 0 || state.waveTick % 2 === 0) {
+                        state.cells[r * cols + warnCol].type = 'red-warn';
+                    }
+                }
+            } else if (state.currentPattern === 'sweepV') {
+                // 縦スイープ（赤い行が迫ってくる）
+                const redRow = state.waveTick % rows;
+                const warnRow = (state.waveTick + 1) % rows;
+                for (let c = 0; c < cols; c++) {
+                    state.cells[redRow * cols + c].type = 'red';
+                    state.cells[warnRow * cols + c].type = 'red-warn';
+                }
+            } else {
+                // ランダム拡大（約40%を赤に）
+                const redCount = Math.floor(state.cells.length * 0.42);
+                const indices = Array.from({ length: state.cells.length }, (_, i) => i)
+                    .sort(() => Math.random() - 0.5);
+                indices.slice(0, redCount).forEach(i => state.cells[i].type = 'red');
+                indices.slice(redCount, redCount + 3).forEach(i => state.cells[i].type = 'red-warn');
+            }
+
+            // 緑の安全ゾーンを必ず2〜3マス配置
+            const safeCount = cols >= 8 ? 3 : 2;
+            const candidateIndices = state.cells
+                .map((c, idx) => ({ c, idx }))
+                .filter(o => o.c.type !== 'red')
+                .sort(() => Math.random() - 0.5);
+            candidateIndices.slice(0, safeCount).forEach(o => {
+                o.c.type = 'green';
+            });
+
+            state.waveTick++;
+            updateCellVisuals();
+        }
+
+        function startGame() {
+            ensureAudio();
+            sfxStart();
+            state.isPlaying = true;
+            state.lives = state.maxLives;
+            state.timeLeft = state.duration;
+            state.invincibleUntil = 0;
+            state.waveTick = 0;
+
+            buildGrid();
+            renderLives();
+            renderTimer();
+
+            dom.overlay.classList.add('hidden');
+            dom.quickStopBtn.classList.remove('hidden');
+            dom.invincibleBadge.classList.add('hidden');
+
+            // 最初のパターンを即座に描画
+            stepPattern();
+
+            // タイマー開始
+            clearInterval(state.timers.countdown);
+            state.timers.countdown = setInterval(() => {
+                if (!state.isPlaying) return;
+                state.timeLeft--;
+                renderTimer();
+                if (state.timeLeft <= 5 && state.timeLeft > 0) sfxTick();
+                if (state.timeLeft <= 0) {
+                    endGame(true);
+                }
+            }, 1000);
+
+            // パターン進行（1.4秒ごとに切り替え）
+            clearInterval(state.timers.pattern);
+            state.timers.pattern = setInterval(() => {
+                if (!state.isPlaying) return;
+                stepPattern();
+            }, 1400);
+        }
+
+        function endGame(isClear) {
+            state.isPlaying = false;
+            clearInterval(state.timers.countdown);
+            clearInterval(state.timers.pattern);
+            dom.quickStopBtn.classList.add('hidden');
+            dom.invincibleBadge.classList.add('hidden');
+
+            if (isClear) {
+                sfxClear();
+                dom.overlayBadge.textContent = 'MISSION COMPLETE';
+                dom.overlayBadge.className = 'inline-block px-3 py-1 rounded-full text-xs font-black tracking-widest uppercase bg-green-500/20 text-green-400 border border-green-500/40 mb-3';
+                dom.overlayTitle.textContent = 'CLEAR! 生還成功！';
+                dom.overlayDesc.innerHTML = `残りライフ <strong class="text-red-400">${state.lives} / ${state.maxLives}</strong> で赤いゾーンから逃げ切りました！`;
+                dom.startBtn.textContent = 'もう一度プレイ';
+            } else {
+                sfxGameOver();
+                dom.overlayBadge.textContent = 'FAILED';
+                dom.overlayBadge.className = 'inline-block px-3 py-1 rounded-full text-xs font-black tracking-widest uppercase bg-red-500/20 text-red-400 border border-red-500/40 mb-3';
+                dom.overlayTitle.textContent = 'GAME OVER';
+                dom.overlayDesc.innerHTML = `あと <strong class="text-cyan-400">${state.timeLeft}秒</strong> でした！リトライしてクリアを目指そう。`;
+                dom.startBtn.textContent = 'リスタート';
+            }
+            dom.overlay.classList.remove('hidden');
+        }
+
+        /* =====================================================================
+         * メインループ（カメラのモーション検知を常時実行）
+         * ===================================================================== */
+        function loop() {
+            processMotion();
+            requestAnimationFrame(loop);
+        }
+
+        /* =====================================================================
+         * イベントリスナー登録
+         * ===================================================================== */
+        dom.startBtn.addEventListener('click', startGame);
+        dom.quickStopBtn.addEventListener('click', () => endGame(false));
+
+        // モード切替タブ
+        document.querySelectorAll('.mode-tab').forEach(btn => {
+            btn.addEventListener('click', () => setMode(btn.dataset.mode));
+        });
+
+        // カメラ切替（フロント / リア）
+        dom.switchCameraBtn.addEventListener('click', () => {
+            state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+            if (state.mode === 'ar') startCamera();
+            showToast(state.facingMode === 'user' ? 'フロントカメラに切り替えました' : 'リアカメラに切り替えました', 2000);
+        });
+
+        // 全画面表示
+        document.getElementById('fullscreenBtn').addEventListener('click', () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen?.().catch(() => {});
+            } else {
+                document.exitFullscreen?.().catch(() => {});
+            }
+        });
+
+        // 設定モーダル
+        document.getElementById('toggleSettingsBtn').addEventListener('click', () => dom.settingsModal.classList.remove('hidden'));
+        document.getElementById('closeSettingsBtn').addEventListener('click', () => dom.settingsModal.classList.add('hidden'));
+        document.getElementById('applySettingsBtn').addEventListener('click', () => dom.settingsModal.classList.add('hidden'));
+
+        // 時間設定
+        document.querySelectorAll('.setting-time').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.duration = parseInt(btn.dataset.time, 10);
+                if (!state.isPlaying) {
+                    state.timeLeft = state.duration;
+                    renderTimer();
+                }
+                document.querySelectorAll('.setting-time').forEach(b => {
+                    const act = b === btn;
+                    b.className = `setting-time py-2.5 rounded-xl font-bold text-sm border ${act ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300' : 'border-white/10 bg-zinc-800 text-gray-300'}`;
+                });
+            });
+        });
+
+        // パターン設定
+        document.querySelectorAll('.setting-pattern').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.pattern = btn.dataset.pattern;
+                document.querySelectorAll('.setting-pattern').forEach(b => {
+                    const act = b === btn;
+                    b.className = `setting-pattern py-2.5 rounded-xl font-bold text-sm border ${act ? 'border-red-400 bg-red-500/20 text-red-300' : 'border-white/10 bg-zinc-800 text-gray-300'}`;
+                });
+            });
+        });
+
+        // グリッドサイズ設定
+        document.querySelectorAll('.setting-grid').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const [c, r] = btn.dataset.grid.split('x').map(Number);
+                state.cols = c;
+                state.rows = r;
+                buildGrid();
+                document.querySelectorAll('.setting-grid').forEach(b => {
+                    const act = b === btn;
+                    b.className = `setting-grid py-2.5 rounded-xl font-bold text-sm border ${act ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300' : 'border-white/10 bg-zinc-800 text-gray-300'}`;
+                });
+            });
+        });
+
+        // 感度スライダー
+        dom.sensitivitySlider.addEventListener('input', (e) => {
+            state.sensitivity = parseInt(e.target.value, 10);
+            dom.sensitivityVal.textContent = `${state.sensitivity}%`;
+        });
+
+        // 効果音ON/OFF
+        dom.soundToggle.addEventListener('change', (e) => {
+            state.soundEnabled = e.target.checked;
+        });
+
+        /* =====================================================================
+         * 初期化
+         * ===================================================================== */
+        window.onload = () => {
+            renderLives();
+            renderTimer();
+            buildGrid();
+            setMode('ar');
+            loop();
+        };
+    </script>
+</body>
+</html>
